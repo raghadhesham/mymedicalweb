@@ -2,6 +2,9 @@ fastapi
 uvicorn[standard]
 sqlalchemy
 celery
-redis
-python-dotenv
+redis # Optional: only if you use Celery with a Redis broker
+pydantic-settings
 python-multipart
+passlib[bcrypt]
+python-jose[cryptography]
+pydantic[email]

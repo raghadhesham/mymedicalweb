@@ -62,7 +62,7 @@ def generate_email_body(template_name: str, context: dict) -> str:
     """Generate email body from template"""
     # It's better to load templates from files (e.g., in a 'templates' directory)
     # This separates presentation from logic.
-    template_path = os.path.join("templates", f"{template_name}.html")
+    template_path = os.path.join("app", "templates", f"{template_name}.html")
     try:
         with open(template_path, "r") as f:
             template_str = f.read()
@@ -87,8 +87,8 @@ def log_notification_to_db(
             user_id=user_id,
             appointment_id=appointment_id,
             message=message,
-            type=notification_type,
-            status="pending",  # Status is pending until the email task confirms success/failure
+            notification_type=notification_type,
+            delivery_status="PENDING",  # pending until email task confirms success/failure
         )
         db_session.add(notification)
         db_session.commit()

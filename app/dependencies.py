@@ -11,10 +11,11 @@ from app.schemas import (
 from datetime import datetime, date, timedelta, time
 from typing import List, Optional
 from sqlalchemy.orm import Session
+from db.dependencies import get_db
+
 # --- CONFIGURATION ---
 # Change this to "SQL" to use the real database implementation once it's ready.
 REPOSITORY_IMPLEMENTATION = "MOCK"  # Options: "MOCK", "SQL"
-
 
 
 # --- MOCK REPOSITORY IMPLEMENTATION (For Testing/Development) ---
@@ -109,17 +110,6 @@ class MockAppointmentRepository(AppointmentRepository):
 
 # --- Dependency Provider Functions ---
 # The FastAPI developer will use these functions without needing to know the implementation details.
-
-# Placeholder for the database session dependency your SQL colleague will create.
-from db.session import SessionLocal
-
-
-def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
 
 
 def get_appointment_repository(

@@ -2,8 +2,12 @@ from fastapi import APIRouter, Depends, UploadFile, File, HTTPException
 from sqlalchemy.orm import Session
 from typing import List
 import app.schemas as schemas
-import db.models as models
-from app.auth_deps import get_current_user, require_doctor, require_admin
+from db import models
+from db.security import (
+    get_current_user,
+    get_current_doctor_user,
+    get_current_admin_user,
+)
 from app.dependencies import get_db
 from db.models import User
 from app.services.medical_record_service import MedicalRecordService
@@ -15,7 +19,7 @@ router = APIRouter(prefix="/medical-records", tags=["Medical Records"])
 def create_medical_record(
     record_data: schemas.MedicalRecordCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_doctor),
+    current_user: User = Depends(get_current_doctor_user),
 ):
     service = MedicalRecordService(db)
 
@@ -57,7 +61,7 @@ def update_medical_record(
     record_id: int,
     record_data: schemas.MedicalRecordUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_doctor),
+    current_user: User = Depends(get_current_doctor_user),
 ):
     service = MedicalRecordService(db)
     return service.update_record(record_id, record_data, current_user)
@@ -67,7 +71,7 @@ def update_medical_record(
 def delete_medical_record(
     record_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin),
+    current_user: User = Depends(get_current_admin_user),
 ):
     service = MedicalRecordService(db)
     return service.delete_record(record_id)

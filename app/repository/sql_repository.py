@@ -1,5 +1,8 @@
-from datetime import date, datetime
+from datetime import datetime, date, time
 from typing import List, Optional
+
+from sqlalchemy import select, and_
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.repository.interface import AppointmentRepository
 from app.schemas import (
@@ -9,70 +12,171 @@ from app.schemas import (
     AppointmentStatus,
 )
 
-# This is a placeholder for the SQLAlchemy Session, which your colleague will set up.
-# from sqlalchemy.orm import Session
+
+from db.models import Appointment, Doctor, Patient
 
 
 class SQLAppointmentRepository(AppointmentRepository):
     """
-    SQLAlchemy-based implementation of the appointment repository.
-    This class is responsible for all database interactions.
+    SQLAlchemy async implementation of the Appointment Repository.
     """
 
-    def __init__(
-        self, db_session
-    ):  # The db_session will be injected by FastAPI's dependency system
-        # self.db: Session = db_session
-        pass
+    def __init__(self, db_session: AsyncSession):
+        self.db = db_session
 
+    # 1) Get doctor schedule
     async def get_doctor_schedule(self, doctor_id: int) -> Optional[DoctorSchedule]:
-        """TASK: Implement a query to fetch a doctor's schedule from the 'doctors' table."""
-        # Example: return self.db.query(DoctorModel).filter(DoctorModel.id == doctor_id).first()
-        raise NotImplementedError(
-            "SQL implementation for get_doctor_schedule is pending."
+        """
+        Fetch availability_hours from Doctor table and convert it to a schedule object.
+        availability_hours is expected to be something like: "09:00-17:00|30"
+        """
+
+        query = select(Doctor).where(Doctor.doctor_id == doctor_id)
+        result = await self.db.execute(query)
+        doctor = result.scalar_one_or_none()
+
+        if doctor is None:
+            return None
+
+        # Example stored format: "09:00-17:00|30"
+        raw = doctor.availability_hours
+
+        if raw is None:
+            return None
+
+        try:
+            time_range, duration_str = raw.split("|")
+        except ValueError:
+            return None
+
+        start_str, end_str = time_range.split("-")
+
+        working_hours_start = datetime.strptime(start_str.strip(), "%H:%M").time()
+        working_hours_end   = datetime.strptime(end_str.strip(), "%H:%M").time()
+        duration_minutes    = int(duration_str.strip())
+
+        return DoctorSchedule(
+            doctor_id=doctor_id,
+            working_hours_start=working_hours_start,
+            working_hours_end=working_hours_end,
+            appointment_duration_minutes=duration_minutes
         )
 
+
+    # 2) Get all appointments for a doctor on a specific date
     async def get_appointments_by_doctor_on_date(
         self, doctor_id: int, target_date: date
     ) -> List[AppointmentDB]:
-        """TASK: Implement a query to get all appointments for a doctor on a specific date."""
-        # Example: return self.db.query(AppointmentModel).filter(...).all()
-        raise NotImplementedError(
-            "SQL implementation for get_appointments_by_doctor_on_date is pending."
-        )
 
+        query = select(Appointment).where(Appointment.doctor_id == doctor_id)
+        result = await self.db.execute(query)
+        appointments = result.scalars().all()
+
+        filtered = []
+        for a in appointments:
+            # a.date is a DATE field in your database models
+            if a.date == target_date:
+                filtered.append(
+                    AppointmentDB(
+                        appointment_id=a.appointment_id,
+                        doctor_id=a.doctor_id,
+                        patient_id=a.patient_id,
+                        start_time=datetime.combine(a.date, datetime.strptime(a.time, "%H:%M").time()),
+                        end_time=None,  # your model does not store end_time
+                        status=AppointmentStatus(a.status)
+                    )
+                )
+
+        return filtered
+
+
+    # 3) Get appointment by ID
     async def get_appointment_by_id(
         self, appointment_id: int
     ) -> Optional[AppointmentDB]:
-        """TASK: Implement a query to fetch a single appointment by its primary key."""
-        # Example: return self.db.query(AppointmentModel).filter(AppointmentModel.id == appointment_id).first()
-        raise NotImplementedError(
-            "SQL implementation for get_appointment_by_id is pending."
+
+        appointment = await self.db.get(Appointment, appointment_id)
+
+        if appointment is None:
+            return None
+
+        start_dt = datetime.combine(
+            appointment.date,
+            datetime.strptime(appointment.time, "%H:%M").time()
         )
 
+        return AppointmentDB(
+            appointment_id=appointment.appointment_id,
+            doctor_id=appointment.doctor_id,
+            patient_id=appointment.patient_id,
+            start_time=start_dt,
+            end_time=None,
+            status=AppointmentStatus(appointment.status)
+        )
+
+    # 4) Create new appointment
     async def create_new_appointment(
         self, data: AppointmentCreate, calculated_end_time: datetime
     ) -> AppointmentDB:
-        """TASK: Implement the logic to create a new appointment record in the database."""
-        # Example: new_appt = AppointmentModel(**data.dict(), ...); self.db.add(new_appt); self.db.commit()
-        raise NotImplementedError(
-            "SQL implementation for create_new_appointment is pending."
+
+        new_appointment = Appointment(
+            doctor_id=data.doctor_id,
+            patient_id=data.patient_id,
+            date=data.requested_start_time.date(),
+            time=data.requested_start_time.strftime("%H:%M"),
+            status=AppointmentStatus.BOOKED.value
         )
 
+        self.db.add(new_appointment)
+        await self.db.commit()
+        await self.db.refresh(new_appointment)
+
+        return AppointmentDB(
+            appointment_id=new_appointment.appointment_id,
+            doctor_id=new_appointment.doctor_id,
+            patient_id=new_appointment.patient_id,
+            start_time=data.requested_start_time,
+            end_time=calculated_end_time,
+            status=AppointmentStatus.BOOKED
+        )
+
+  
+    # 5) Update appointment status
     async def update_appointment_status(
         self, appointment_id: int, new_status: AppointmentStatus
     ) -> bool:
-        """TASK: Implement the logic to update the 'status' of an existing appointment."""
-        # Example: Find appointment, update status, commit. Return True on success.
-        raise NotImplementedError(
-            "SQL implementation for update_appointment_status is pending."
-        )
 
+        appointment = await self.db.get(Appointment, appointment_id)
+
+        if appointment is None:
+            return False
+
+        appointment.status = new_status.value
+        await self.db.commit()
+        await self.db.refresh(appointment)
+        return True
+
+    # 6) Update appointment time
     async def update_appointment_time(
         self, appointment_id: int, start_time: datetime, end_time: datetime
     ) -> AppointmentDB:
-        """TASK: Implement the logic to update the start and end times of an appointment."""
-        # Example: Find appointment, update times, commit, and return the updated object.
-        raise NotImplementedError(
-            "SQL implementation for update_appointment_time is pending."
+
+        appointment = await self.db.get(Appointment, appointment_id)
+
+        if appointment is None:
+            raise ValueError("Appointment not found")
+
+        appointment.date = start_time.date()
+        appointment.time = start_time.strftime("%H:%M")
+
+        await self.db.commit()
+        await self.db.refresh(appointment)
+
+        return AppointmentDB(
+            appointment_id=appointment.appointment_id,
+            doctor_id=appointment.doctor_id,
+            patient_id=appointment.patient_id,
+            start_time=start_time,
+            end_time=end_time,
+            status=AppointmentStatus(appointment.status)
         )

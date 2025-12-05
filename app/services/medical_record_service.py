@@ -72,7 +72,7 @@ class MedicalRecordService:
             raise HTTPException(status_code=404, detail="Patient not found")
 
         # Patients can only see their own records
-        if current_user.role.role_name == "PATIENT":
+        if current_user.role == models.UserRole.PATIENT:
             # Get the patient profile for the current user
             user_patient = (
                 self.db.query(models.Patient)
@@ -98,7 +98,7 @@ class MedicalRecordService:
             )
 
         # Doctor can only see records they created
-        if current_user.role.role_name == "DOCTOR":
+        if current_user.role == models.UserRole.DOCTOR:
             user_doctor = (
                 self.db.query(models.Doctor)
                 .filter(models.Doctor.user_id == current_user.user_id)
@@ -110,7 +110,7 @@ class MedicalRecordService:
                 )
 
         # Doctor can only see records they created
-        if current_user.role.role_name == "DOCTOR":
+        if current_user.role == models.UserRole.DOCTOR:
             user_doctor = (
                 self.db.query(models.Doctor)
                 .filter(models.Doctor.user_id == current_user.user_id)
@@ -141,13 +141,13 @@ class MedicalRecordService:
             raise HTTPException(status_code=404, detail="Medical record not found")
 
         # Check permissions - only the creating doctor or admin can update
-        if current_user.role.role_name == "DOCTOR":
+        if current_user.role == models.UserRole.DOCTOR:
             user_doctor = (
                 self.db.query(models.Doctor)
                 .filter(models.Doctor.user_id == current_user.user_id)
                 .first()
             )
-
+            
             if not user_doctor or record.doctor_id != user_doctor.doctor_id:
                 raise HTTPException(
                     status_code=403, detail="Can only update records you created"
@@ -191,7 +191,7 @@ class MedicalRecordService:
             raise HTTPException(status_code=404, detail="Medical record not found")
 
         # Check permissions
-        if user.role.role_name == "PATIENT":
+        if user.role == models.UserRole.PATIENT:
             user_patient = (
                 self.db.query(models.Patient)
                 .filter(models.Patient.user_id == user.user_id)
@@ -203,7 +203,7 @@ class MedicalRecordService:
                     status_code=403, detail="Cannot upload to this record"
                 )
 
-        if user.role.role_name == "DOCTOR":
+        if user.role == models.UserRole.DOCTOR:
             user_doctor = (
                 self.db.query(models.Doctor)
                 .filter(models.Doctor.user_id == user.user_id)
@@ -247,7 +247,7 @@ class MedicalRecordService:
             raise HTTPException(status_code=404, detail="Medical record not found")
 
         # Check permissions
-        if current_user.role.role_name == "PATIENT":
+        if current_user.role == models.UserRole.PATIENT:
             user_patient = (
                 self.db.query(models.Patient)
                 .filter(models.Patient.user_id == current_user.user_id)
@@ -259,13 +259,13 @@ class MedicalRecordService:
                     status_code=403, detail="Can only access own medical records"
                 )
 
-        if current_user.role.role_name == "DOCTOR":
+        if current_user.role == models.UserRole.DOCTOR:
             user_doctor = (
                 self.db.query(models.Doctor)
                 .filter(models.Doctor.user_id == current_user.user_id)
                 .first()
             )
-
+            
             if not user_doctor or record.doctor_id != user_doctor.doctor_id:
                 raise HTTPException(
                     status_code=403, detail="Can only access records you created"

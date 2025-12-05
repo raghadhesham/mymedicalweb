@@ -1,5 +1,5 @@
 from sqlalchemy.orm import Session
-from sqlalchemy import func, desc
+from sqlalchemy import func, desc, cast, Date
 import db.models as models
 from datetime import datetime, timedelta, date
 from typing import List, Dict
@@ -9,130 +9,137 @@ class ReportService:
         self.db = db
     
     def get_appointments_per_doctor(self, start_date: datetime, end_date: datetime) -> List[Dict]:
-        results = self.db.query(
-            models.Doctor.name,
-            func.count(models.Appointment.appointment_id).label("appointment_count")
-        ).join(
-            models.Appointment, models.Appointment.doctor_id == models.Doctor.doctor_id
-        ).join(
-            models.User, models.Doctor.user_id == models.User.user_id
-        ).filter(
-            models.Appointment.date.between(start_date.date(), end_date.date())
-        ).group_by(models.Doctor.doctor_id, models.Doctor.name).all()
-        
-        return [{"doctor_name": r[0], "appointment_count": r[1]} for r in results]
+        # Join Appointment -> User (doctor) by users.user_id, count appointments per doctor name
+        results = (
+            self.db.query(
+                models.User.name.label("doctor_name"),
+                func.count(models.Appointment.appointment_id).label("appointment_count"),
+            )
+            .join(models.User, models.Appointment.doctor_id == models.User.user_id)
+            .filter(models.Appointment.start_time.between(start_date, end_date))
+            .group_by(models.User.user_id, models.User.name)
+            .all()
+        )
+        return [{"doctor_name": r.doctor_name, "appointment_count": r.appointment_count} for r in results]
     
     def get_appointments_per_day(self, target_date: date = None):
         if not target_date:
             target_date = datetime.now().date()
-        
-        results = self.db.query(
-            models.Appointment.date.label("appointment_day"),
-            func.count(models.Appointment.appointment_id).label("appointment_count")
-        ).filter(
-            models.Appointment.date == target_date
-        ).group_by(models.Appointment.date).all()
-        
-        return [{"date": r[0], "appointment_count": r[1]} for r in results]
+        results = (
+            self.db.query(
+                cast(models.Appointment.start_time, Date).label("appointment_day"),
+                func.count(models.Appointment.appointment_id).label("appointment_count"),
+            )
+            .filter(cast(models.Appointment.start_time, Date) == target_date)
+            .group_by(cast(models.Appointment.start_time, Date))
+            .all()
+        )
+        return [{"date": r.appointment_day, "appointment_count": r.appointment_count} for r in results]
     
     def get_patient_visit_history(self, patient_id: int):
-        results = self.db.query(
-            models.Appointment.date,
-            models.Appointment.time,
-            models.Doctor.name.label("doctor_name"),
-            models.Doctor.specialization,
-            models.Appointment.status,
-            models.MedicalRecord.diagnosis
-        ).join(
-            models.Doctor, models.Appointment.doctor_id == models.Doctor.doctor_id
-        ).outerjoin(
-            models.MedicalRecord, models.Appointment.appointment_id == models.MedicalRecord.appointment_id
-        ).filter(
-            models.Appointment.patient_id == patient_id
-        ).order_by(desc(models.Appointment.date), desc(models.Appointment.time)).all()
-        
-        return [{
-            "appointment_date": r.date,
-            "appointment_time": r.time,
-            "doctor_name": r.doctor_name,
-            "specialization": r.specialization,
-            "status": r.status,
-            "diagnosis": r.diagnosis
-        } for r in results]
+        # Join doctor user to fetch the doctor's name; specialization from Doctor via doctor_profile
+        results = (
+            self.db.query(
+                models.Appointment.start_time,
+                models.User.name.label("doctor_name"),
+                models.Doctor.specialization,
+                models.Appointment.status,
+                models.MedicalRecord.diagnosis,
+            )
+            .join(models.User, models.Appointment.doctor_id == models.User.user_id)
+            .outerjoin(
+                models.MedicalRecord,
+                models.Appointment.appointment_id == models.MedicalRecord.appointment_id,
+            )
+            .outerjoin(
+                models.Doctor,
+                models.Doctor.user_id == models.Appointment.doctor_id,
+            )
+            .filter(models.Appointment.patient_id == patient_id)
+            .order_by(desc(models.Appointment.start_time))
+            .all()
+        )
+        return [
+            {
+                "appointment_date": r.start_time.date() if r.start_time else None,
+                "appointment_time": r.start_time.time() if r.start_time else None,
+                "doctor_name": r.doctor_name,
+                "specialization": r.specialization,
+                "status": r.status,
+                "diagnosis": r.diagnosis,
+            }
+            for r in results
+        ]
     
     def get_system_stats(self):
-        # Count patients - users with patient profiles
         total_patients = self.db.query(models.Patient).count()
-        
-        # Count doctors - users with doctor profiles
         total_doctors = self.db.query(models.Doctor).count()
-        
-        # Count all appointments
         total_appointments = self.db.query(models.Appointment).count()
-        
-        # Count today's appointments
-        today_appointments = self.db.query(models.Appointment).filter(
-            models.Appointment.date == datetime.now().date()
-        ).count()
-        
-        # Count total users
+        today = datetime.now().date()
+        today_appointments = (
+            self.db.query(models.Appointment)
+            .filter(cast(models.Appointment.start_time, Date) == today)
+            .count()
+        )
         total_users = self.db.query(models.User).count()
-        
         return {
             "total_patients": total_patients,
             "total_doctors": total_doctors,
             "total_appointments": total_appointments,
             "today_appointments": today_appointments,
-            "total_users": total_users
+            "total_users": total_users,
         }
     
-    # Additional useful reports
-    
     def get_doctor_appointment_stats(self, doctor_id: int, start_date: date = None, end_date: date = None):
-        """Get appointment statistics for a specific doctor"""
         query = self.db.query(
             models.Appointment.status,
-            func.count(models.Appointment.appointment_id).label("count")
-        ).filter(
-            models.Appointment.doctor_id == doctor_id
-        )
+            func.count(models.Appointment.appointment_id).label("count"),
+        ).filter(models.Appointment.doctor_id == doctor_id)
         
         if start_date:
-            query = query.filter(models.Appointment.date >= start_date)
+            query = query.filter(cast(models.Appointment.start_time, Date) >= start_date)
         if end_date:
-            query = query.filter(models.Appointment.date <= end_date)
-            
-        results = query.group_by(models.Appointment.status).all()
+            query = query.filter(cast(models.Appointment.start_time, Date) <= end_date)
         
-        return {r.status: r.count for r in results}
+        results = query.group_by(models.Appointment.status).all()
+        return {str(r.status): r.count for r in results}
     
     def get_patient_demographics(self):
-        """Get patient demographics statistics"""
-        # Gender distribution
-        gender_stats = self.db.query(
-            models.Patient.gender,
-            func.count(models.Patient.patient_id).label("count")
-        ).group_by(models.Patient.gender).all()
-        
-        # Age groups (example)
-        current_year = datetime.now().year
-        age_groups = self.db.query(
-            func.floor((current_year - func.extract('year', models.Patient.date_of_birth)) / 10) * 10,
-            func.count(models.Patient.patient_id).label("count")
-        ).filter(models.Patient.date_of_birth.isnot(None)).group_by(
-            func.floor((current_year - func.extract('year', models.Patient.date_of_birth)) / 10)
-        ).all()
-        
+        gender_stats = (
+            self.db.query(
+                models.Patient.gender,
+                func.count(models.Patient.patient_id).label("count"),
+            )
+            .group_by(models.Patient.gender)
+            .all()
+        )
+        # SQLite portability: compute age groups in Python
+        patients = (
+            self.db.query(models.Patient.date_of_birth)
+            .filter(models.Patient.date_of_birth.isnot(None))
+            .all()
+        )
+        age_buckets: Dict[str, int] = {}
+        today = datetime.now().date()
+        for (dob,) in patients:
+            if dob is None:
+                continue
+            age = today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
+            bucket_start = (age // 10) * 10
+            key = f"{bucket_start}-{bucket_start+9}"
+            age_buckets[key] = age_buckets.get(key, 0) + 1
         return {
-            "gender_distribution": {r.gender or 'Unknown': r.count for r in gender_stats},
-            "age_groups": {f"{int(r[0])}-{int(r[0])+9}": r[1] for r in age_groups if r[0] is not None}
+            "gender_distribution": { (g or 'Unknown'): c for g, c in gender_stats },
+            "age_groups": age_buckets,
         }
     
     def get_appointment_status_overview(self):
-        """Get overview of appointment statuses"""
-        results = self.db.query(
-            models.Appointment.status,
-            func.count(models.Appointment.appointment_id).label("count")
-        ).group_by(models.Appointment.status).all()
-        
-        return {r.status: r.count for r in results}
+        results = (
+            self.db.query(
+                models.Appointment.status,
+                func.count(models.Appointment.appointment_id).label("count"),
+            )
+            .group_by(models.Appointment.status)
+            .all()
+        )
+        return {str(r.status): r.count for r in results}
